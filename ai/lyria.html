@@ -16,6 +16,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/languages/css.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/languages/python.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/languages/json.min.js"></script>
+<script src="crypto.js"></script>
 <style>
 :root{
 --bg:#101218;--nav:#181c25;--panel:#1d222d;--card:#232a36;
@@ -307,9 +308,10 @@ imagePreviewImg:$("#image-preview-img"),imageName:$("#image-name"),
 removeImage:$("#remove-image")
 };
 let state=loadState();
+let lyriaSession=null;
+let lyriaServerPublic=null;
 let busy=false,toastTimer=null,recognition=null,voiceActive=false;
 let attachedCode=null,attachedImage=null,imageObjectURL=null;
-
 function uid(){return crypto.randomUUID?crypto.randomUUID():Date.now()+"-"+Math.random().toString(36).slice(2)}
 function loadState(){
 try{const saved=JSON.parse(localStorage.getItem(STORAGE_KEY));if(saved&&Array.isArray(saved.chats))return{chats:saved.chats,activeId:null}}catch{}
@@ -342,7 +344,6 @@ clearTimeout(toastTimer);toastTimer=setTimeout(hideToast,5000);
 }
 function hideToast(){clearTimeout(toastTimer);elements.toast.classList.remove("show")}
 elements.toastClose.addEventListener("click",hideToast);
-
 function closeModal(){elements.modalBackdrop.classList.remove("open")}
 function showModal({title,description="",input=false,value="",placeholder="",confirmText="Aceptar",cancelText="Cancelar",danger=false,onConfirm}){
 elements.modalTitle.textContent=title;elements.modalDescription.textContent=description;
@@ -358,7 +359,6 @@ document.addEventListener("keydown",e=>{
 if(e.key==="Escape"){closeModal();hideToast();closeContextMenus();closePlusMenu()}
 if(e.ctrlKey&&e.shiftKey&&e.key.toLowerCase()==="s"){e.preventDefault();toggleSidebar()}
 });
-
 function iconMarkup(){return '<svg class="chat-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M21 11.5a8.5 8.5 0 0 1-9 8.5 9.5 9.5 0 0 1-4-.9L3 21l1.9-4.7A8.5 8.5 0 1 1 21 11.5Z"/></svg>'}
 function closeContextMenus(){document.querySelectorAll(".chat-context").forEach(m=>m.remove())}
 function openContextMenu(button,chat){
@@ -405,7 +405,6 @@ button.onclick=()=>{elements.prompt.value=text;sendMessage()};suggestions.append
 });
 welcome.append(logo,heading,description,suggestions);elements.messages.append(welcome);
 }
-
 function addInline(parent,text){
 const pattern=/(`[^`]+`|\*\*[^\*]+\*\*|__[^\_]+__|\*[^\*\n]+\*|_[^\_\n]+_|\[[^\]]+\]\(https?:\/\/[^)\s]+\))/g;
 let last=0;
@@ -470,7 +469,6 @@ flushList();paragraph.push(line);
 flushParagraph();flushList();if(codeLines!==null)renderCodeBlock(container,codeLines,codeLang);
 }
 function formatTime(timestamp){if(!timestamp)return "";return new Date(timestamp).toLocaleTimeString("es-DO",{hour:"2-digit",minute:"2-digit"})}
-
 function renderMessage(message,index){
 const article=document.createElement("article");article.className="message"+(message.pending?" pending":"");article.dataset.messageIndex=index;
 const isAI=message.role==="assistant",avatar=document.createElement("div");avatar.className="avatar "+(isAI?"ai":"user");avatar.textContent=isAI?"L":"T";
@@ -520,7 +518,6 @@ requestAnimationFrame(()=>{const article=elements.messages.querySelector('[data-
 function updateScrollButton(){const el=elements.conversation;const distance=el.scrollHeight-el.scrollTop-el.clientHeight;elements.scrollBottom.classList.toggle("visible",distance>180)}
 elements.conversation.addEventListener("scroll",updateScrollButton);
 elements.scrollBottom.addEventListener("click",scrollToBottom);
-
 async function apiRequest(payload){
 const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),300000);let response;
 try{response=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload),signal:controller.signal})}
@@ -528,12 +525,13 @@ catch(error){if(error.name==="AbortError")throw new Error("La solicitud tardó d
 finally{clearTimeout(timeout)}
 const contentType=response.headers.get("content-type")||"";
 if(contentType.includes("application/json")){
-const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||"Error "+response.status);return data;
+const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||"Error "+response.status);
+if(data.serverPublicB64){lyriaServerPublic=data.serverPublicB64;try{lyriaSession=await LyriaCrypto.createSession(lyriaServerPublic)}catch{}}
+return data;
 }
 const text=await response.text().catch(()=> "");
 throw new Error(text.slice(0,200)||"Error "+response.status);
 }
-
 async function streamChat(payload,assistantMessage){
 const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),300000);let response;
 try{
@@ -572,19 +570,22 @@ const dots=document.createElement("div");dots.className="typing";dots.innerHTML=
 }
 }
 };
-const processEvent=eventText=>{
-const dataLines=eventText.split(/\r?\n/).filter(line=>line.startsWith("data:")).map(line=>line.slice(5).trim());
+const processEvent=async eventText=>{
+const dataLines=eventText.split(/\r?\n/).filter(line=>line.startsWith("data:[STRIPPED]
 for(const line of dataLines){
 if(!line||line==="[DONE]")continue;
 try{
 const parsed=JSON.parse(line);
-if(parsed.delta){full+=parsed.delta;updateLive()}
+if(parsed.encrypted&&parsed.data&&lyriaSession){
+try{const dec=await lyriaSession.decrypt(parsed.iv,parsed.data);if(parsed.done){full=dec}else{full+=dec;updateLive()}}catch{}
+}
+else if(parsed.delta){full+=parsed.delta;updateLive()}
 if(parsed.chatId)assistantMessage.chatId=parsed.chatId;
 if(parsed.parentMessageId)assistantMessage.parentMessageId=parsed.parentMessageId;
 if(parsed.error)streamError=parsed.error;
 if(parsed.done){
 finalResult=parsed;
-if(typeof parsed.response==="string"&&parsed.response)full=parsed.response;
+if(typeof parsed.response==="string"&&parsed.response&&!parsed.encrypted)full=parsed.response;
 if(parsed.chatId)assistantMessage.chatId=parsed.chatId;
 if(parsed.parentMessageId)assistantMessage.parentMessageId=parsed.parentMessageId;
 updateLive();
@@ -599,13 +600,13 @@ if(done)break;
 buffer+=decoder.decode(value,{stream:true}).replace(/\r\n/g,"\n");
 let boundary=buffer.indexOf("\n\n");
 while(boundary!==-1){
-processEvent(buffer.slice(0,boundary));
+await processEvent(buffer.slice(0,boundary));
 buffer=buffer.slice(boundary+2);
 boundary=buffer.indexOf("\n\n");
 }
 }
 buffer+=decoder.decode();
-if(buffer.trim())processEvent(buffer);
+if(buffer.trim())await processEvent(buffer);
 }catch(error){
 clearTimeout(timeout);
 if(full.trim()){
@@ -620,7 +621,6 @@ if(streamError&&!full.trim())throw new Error(streamError);
 if(finalResult)return{response:full,chatId:finalResult.chatId||assistantMessage.chatId||null,parentMessageId:finalResult.parentMessageId||assistantMessage.parentMessageId||null,model:finalResult.model,auth:finalResult.auth,incomplete:finalResult.incomplete};
 return{response:full,chatId:assistantMessage.chatId||null,parentMessageId:assistantMessage.parentMessageId||null};
 }
-
 function setAttachedCode(value){
 attachedCode=value;elements.codeIndicator.classList.toggle("visible",!!value);
 }
@@ -636,13 +636,11 @@ if(text.split(/\r\n|\r|\n/).length>=30){setAttachedCode(text);showToast("Código
 });
 elements.removeCode.addEventListener("click",()=>setAttachedCode(null));
 elements.removeImage.addEventListener("click",()=>setAttachedImage(null));
-
 async function fileToBase64(file){
 return new Promise((resolve,reject)=>{
 const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(",")[1]);reader.onerror=reject;reader.readAsDataURL(file);
 });
 }
-
 async function sendMessage(){
 if(busy)return;
 const text=elements.prompt.value.trim();
@@ -679,7 +677,11 @@ if(chat.id===state.activeId)render();
 scrollToMessage(assistantIndex);
 let prompt=text;
 if(codeForMessage)prompt+=(prompt?"\n\n":"")+"Código adjunto:\n"+codeForMessage;
-const payload={action:"chat",prompt,auth:chat.auth,chatId:chat.chatId,model:selectedModel};
+let payload={action:"chat",prompt,auth:chat.auth,chatId:chat.chatId,model:selectedModel};
+if(lyriaSession&&!imageBase64){
+const enc=await lyriaSession.encrypt(prompt);
+payload={action:"chat",auth:chat.auth,chatId:chat.chatId,model:selectedModel,ephemeralPublic:lyriaSession.publicB64,iv:enc.iv,data:[STRIPPED]
+}
 if(imageBase64){payload.imageBase64=imageBase64;payload.imageMimeType=imageMimeType}
 const result=await streamChat(payload,assistantMessage);
 if(result.chatId)chat.chatId=result.chatId;
@@ -706,7 +708,6 @@ render({preserveScroll:true});scrollToMessage(index);
 elements.prompt.focus();
 }
 }
-
 function resizePrompt(){
 elements.prompt.style.height="auto";
 const lineHeight=parseFloat(getComputedStyle(elements.prompt).lineHeight)||20.8;
@@ -716,7 +717,6 @@ elements.composer.addEventListener("submit",e=>{e.preventDefault();sendMessage()
 elements.prompt.addEventListener("input",resizePrompt);
 elements.prompt.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();elements.composer.requestSubmit()}});
 elements.newChat.addEventListener("click",()=>{if(busy){showToast("Espera a que termine la respuesta actual");return}createChat();scrollToBottom()});
-
 function toggleSidebar(){
 if(matchMedia("(max-width:760px)").matches)elements.sidebar.classList.toggle("open");
 else elements.app.classList.toggle("sidebar-hidden");
@@ -735,7 +735,6 @@ const chat=getChatFromURL();
 if(chat){state.activeId=chat.id;saveState();render();scrollToBottom()}
 else createChat()
 });
-
 function closePlusMenu(){elements.plusMenu.classList.remove("open");elements.plusBtn.classList.remove("active")}
 elements.plusBtn.addEventListener("click",e=>{e.stopPropagation();elements.plusMenu.classList.toggle("open");elements.plusBtn.classList.toggle("active",elements.plusMenu.classList.contains("open"))});
 elements.fileBtn.addEventListener("click",()=>{
@@ -748,7 +747,6 @@ if(!file.type.startsWith("image/")){showToast("Selecciona una imagen válida.");
 if(file.size>8*1024*1024){showToast("La imagen supera el límite de 8 MB.");elements.fileInput.value="";return}
 setAttachedImage(file);elements.fileInput.value="";
 });
-
 elements.voiceBtn.addEventListener("click",()=>{closePlusMenu();if(voiceActive){stopVoice();return}startVoice()});
 function startVoice(){
 const SpeechRecognition=window.SpeechRecognition||window.webkitSpeechRecognition;
@@ -772,7 +770,6 @@ voiceActive=false;elements.voiceStatus.classList.remove("active");elements.voice
 if(recognition){const current=recognition;recognition=null;try{current.onend=null;current.stop()}catch{}}
 delete elements.prompt.dataset.voicePrefix;showToast("Dictado por voz detenido");
 }
-
 elements.model.value=localStorage.getItem(MODEL_KEY)||"lyria-1.0";
 if(!["lyria-1.0","lyria-1.0-pro"].includes(elements.model.value))elements.model.value="lyria-1.0";
 elements.model.addEventListener("change",()=>{
