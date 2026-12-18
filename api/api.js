@@ -1,7 +1,7 @@
 const { randomUUID } = require("node:crypto");
 
-const GROQ_API_KEY = process.env.GROQ_API_KEY || "";
-const GEMINI_API_KEY = process.env.GEMINI_API_KEY || "";
+const GROQ_API_KEY = process.env.GROQ_API_KEY || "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";
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY || "AQ.Ab8RN6IVzTY8mgyZuEaPrCku1F_YT2WZ-VW-WqIbVmlnvJjWBw";
 
 const GROQ_MODELS = [
   "openai/gpt-oss-120b",
