@@ -1,1 +1,140 @@
-web en instalación
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>API raw tester</title>
+  <style>
+    body { background:#101114; color:#e8e8ea; font:15px/1.5 system-ui,sans-serif; margin:0; padding:24px; }
+    main { max-width:1000px; margin:auto; }
+    h1 { font-size:22px; margin:0 0 8px; }
+    p, label { color:#b8bac3; }
+    .panel { background:#191b21; border:1px solid #30333d; border-radius:10px; padding:16px; margin:16px 0; }
+    label { display:block; margin:12px 0 6px; }
+    select, input, textarea, button { box-sizing:border-box; width:100%; background:#101217; color:#eee; border:1px solid #3a3e49; border-radius:7px; padding:10px; font:inherit; }
+    textarea { min-height:110px; resize:vertical; }
+    button { width:auto; cursor:pointer; background:#303746; margin-top:12px; }
+    button:disabled { opacity:.5; cursor:wait; }
+    pre { white-space:pre-wrap; overflow-wrap:anywhere; background:#090a0d; border:1px solid #30333d; border-radius:8px; padding:14px; min-height:180px; overflow:auto; }
+    .row { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+    .muted { font-size:13px; color:#969aa6; }
+    @media(max-width:650px){ .row{grid-template-columns:1fr;} body{padding:14px;} }
+  </style>
+</head>
+<body>
+<main>
+  <h1>API request tester</h1>
+  <p>Envía solicitudes normales y muestra la respuesta tal como llega, sin darle formato.</p>
+
+  <section class="panel">
+    <label for="action">Tipo de solicitud</label>
+    <select id="action">
+      <option value="init">Inicializar sesión (action: init)</option>
+      <option value="chat">Enviar mensaje (action: chat)</option>
+    </select>
+
+    <div class="row">
+      <div>
+        <label for="model">Modelo</label>
+        <select id="model">
+          <option value="lyria-1.0">lyria-1.0</option>
+          <option value="lyria-1.0-pro">lyria-1.0-pro</option>
+        </select>
+      </div>
+      <div>
+        <label for="timeout">Tiempo límite (segundos)</label>
+        <input id="timeout" type="number" min="5" max="300" value="120">
+      </div>
+    </div>
+
+    <label for="prompt">Prompt (solo para chat)</label>
+    <textarea id="prompt" placeholder="Escribe el mensaje que quieres enviar..."></textarea>
+
+    <div class="row">
+      <div>
+        <label for="auth">auth (opcional; se completa tras init)</label>
+        <input id="auth" type="text" autocomplete="off" placeholder="Se completa con la respuesta init">
+      </div>
+      <div>
+        <label for="chatId">chatId (opcional)</label>
+        <input id="chatId" type="text" autocomplete="off" placeholder="Se completa si la API lo devuelve">
+      </div>
+    </div>
+
+    <label for="extra">Campos JSON adicionales (opcional)</label>
+    <textarea id="extra" placeholder='{"parentMessageId":"..."}'></textarea>
+    <p class="muted">Usa únicamente campos que estés autorizado a enviar. No pegues cookies, claves privadas ni tokens de otras personas.</p>
+    <button id="send">Enviar solicitud</button>
+    <button id="clear" type="button">Limpiar salida</button>
+  </section>
+
+  <section class="panel">
+    <strong>Respuesta cruda</strong>
+    <p id="status" class="muted">Esperando solicitud…</p>
+    <pre id="output">(sin respuesta todavía)</pre>
+  </section>
+</main>
+<script type="module">
+  import { LyriaAPI } from "./js/api.js";
+
+  const api = new LyriaAPI();
+  const $ = (id) => document.getElementById(id);
+  const out = $("output"), status = $("status"), send = $("send");
+
+  $("action").addEventListener("change", () => {
+    const chat = $("action").value === "chat";
+    $("prompt").disabled = !chat;
+    $("model").disabled = !chat;
+  });
+  $("action").dispatchEvent(new Event("change"));
+
+  $("clear").addEventListener("click", () => {
+    out.textContent = "(sin respuesta todavía)";
+    status.textContent = "Salida limpiada.";
+  });
+
+  send.addEventListener("click", async () => {
+    send.disabled = true;
+    out.textContent = "";
+    status.textContent = "Enviando…";
+
+    try {
+      const extraText = $("extra").value.trim();
+      const extra = extraText ? JSON.parse(extraText) : {};
+      if (!extra || Array.isArray(extra) || typeof extra !== "object") {
+        throw new Error("Los campos adicionales deben ser un objeto JSON.");
+      }
+
+      const action = $("action").value;
+      const payload = action === "init"
+        ? { ...extra, action: "init" }
+        : {
+            ...extra,
+            action: "chat",
+            prompt: $("prompt").value,
+            auth: $("auth").value || undefined,
+            chatId: $("chatId").value || undefined,
+            model: $("model").value
+          };
+
+      const timeoutMs = Math.max(5, Math.min(300, Number($("timeout").value) || 120)) * 1000;
+      const result = await api.request(payload, {
+        timeoutMs,
+        onChunk: (chunk) => { out.textContent += chunk; }
+      });
+
+      // Actualiza solo los campos de sesión devueltos por la API.
+      if (result.json?.auth) $("auth").value = result.json.auth;
+      if (result.json?.chatId) $("chatId").value = result.json.chatId;
+      status.textContent = `HTTP ${result.status} ${result.statusText} · ${result.contentType || "tipo desconocido"}`;
+      if (result.raw && !out.textContent) out.textContent = result.raw;
+    } catch (err) {
+      status.textContent = "Error";
+      out.textContent += (out.textContent ? "\n" : "") + String(err?.message || err);
+    } finally {
+      send.disabled = false;
+    }
+  });
+</script>
+</body>
+</html>
