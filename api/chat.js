@@ -1,6 +1,49 @@
 const { randomUUID } = require("node:crypto");
-
+const crypto = require("node:crypto");
 const runLyria = require("./api");
+
+const SERVER_PRIVATE_B64 = process.env.LYRIA_SERVER_PRIVATE_B64 || "";
+const SERVER_PUBLIC_B64 = process.env.LYRIA_SERVER_PUBLIC_B64 || "";
+
+function b64ToBuf(b64) {
+  return Buffer.from(b64, "base64");
+}
+
+function bufToB64(buf) {
+  return Buffer.from(buf).toString("base64");
+}
+
+function getServerECDH() {
+  const ecdh = crypto.createECDH("prime256v1");
+  ecdh.setPrivateKey(b64ToBuf(SERVER_PRIVATE_B64));
+  return ecdh;
+}
+
+function deriveSecret(clientPublicB64) {
+  const ecdh = getServerECDH();
+  const shared = ecdh.computeSecret(b64ToBuf(clientPublicB64));
+  return shared;
+}
+
+function decryptText(secret, ivB64, dataB64) {
+  const iv = b64ToBuf(ivB64);
+  const full = b64ToBuf(dataB64);
+  const tag = full.subarray(full.length - 16);
+  const ct = full.subarray(0, full.length - 16);
+  const decipher = crypto.createDecipheriv("aes-256-gcm", secret, iv);
+  decipher.setAuthTag(tag);
+  const pt = Buffer.concat([decipher.update(ct), decipher.final()]);
+  return pt.toString("utf8");
+}
+
+function encryptText(secret, text) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", secret, iv);
+  const ct = Buffer.concat([cipher.update(text, "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  const full = Buffer.concat([ct, tag]);
+  return { iv: bufToB64(iv), data: bufToB64(full) };
+}
 
 function writeSSE(res, data) {
   if (res.writableEnded || res.destroyed) return false;
@@ -38,17 +81,31 @@ module.exports = async function handler(req, res) {
       return res.status(400).json({ error: "Acción no válida." });
     }
 
-    if (action === "chat") {
-      const hasPrompt = typeof body.prompt === "string" && body.prompt.trim().length > 0;
-      const hasImage = Boolean(body.imageBase64 || body.imageUrl);
-      if (!hasPrompt && !hasImage) {
-        return res.status(400).json({ error: "Escribe un mensaje o envía una imagen para hablar con Lyria." });
-      }
-    }
-
     if (action === "init") {
       const result = await runLyria({ action, controller });
-      return res.status(200).json(result);
+      return res.status(200).json({
+        ...result,
+        serverPublicB64: SERVER_PUBLIC_B64
+      });
+    }
+
+    let prompt = body.prompt || "";
+    let secret = null;
+    let encryptedMode = false;
+
+    if (body.data && body.iv && body.ephemeralPublic) {
+      if (!SERVER_PRIVATE_B64) {
+        return res.status(500).json({ error: "Falta LYRIA_SERVER_PRIVATE_B64 en el servidor." });
+      }
+      secret = deriveSecret(body.ephemeralPublic);
+      prompt = decryptText(secret, body.iv, body.data);
+      encryptedMode = true;
+    }
+
+    const hasPrompt = typeof prompt === "string" && prompt.trim().length > 0;
+    const hasImage = Boolean(body.imageBase64 || body.imageUrl);
+    if (!hasPrompt && !hasImage) {
+      return res.status(400).json({ error: "Escribe un mensaje o envía una imagen para hablar con Lyria." });
     }
 
     const activeChatId = body.chatId || randomUUID();
@@ -67,26 +124,53 @@ module.exports = async function handler(req, res) {
 
     const result = await runLyria({
       ...body,
+      prompt,
       chatId: activeChatId,
       controller,
       onDelta: (delta) => {
-        writeSSE(res, {
-          delta,
-          chatId: activeChatId,
-          parentMessageId: assistantMessageId
-        });
+        if (encryptedMode && secret) {
+          const enc = encryptText(secret, delta);
+          writeSSE(res, {
+            iv: enc.iv,
+            data: enc.data,
+            encrypted: true,
+            chatId: activeChatId,
+            parentMessageId: assistantMessageId
+          });
+        } else {
+          writeSSE(res, {
+            delta,
+            chatId: activeChatId,
+            parentMessageId: assistantMessageId
+          });
+        }
       }
     });
 
-    writeSSE(res, {
-      done: true,
-      response: result.response,
-      chatId: result.chatId || activeChatId,
-      parentMessageId: result.parentMessageId || assistantMessageId,
-      model: result.model,
-      auth: result.auth,
-      incomplete: result.incomplete
-    });
+    if (encryptedMode && secret) {
+      const enc = encryptText(secret, result.response || "");
+      writeSSE(res, {
+        done: true,
+        iv: enc.iv,
+        data: enc.data,
+        encrypted: true,
+        chatId: result.chatId || activeChatId,
+        parentMessageId: result.parentMessageId || assistantMessageId,
+        model: result.model,
+        auth: result.auth,
+        incomplete: result.incomplete
+      });
+    } else {
+      writeSSE(res, {
+        done: true,
+        response: result.response,
+        chatId: result.chatId || activeChatId,
+        parentMessageId: result.parentMessageId || assistantMessageId,
+        model: result.model,
+        auth: result.auth,
+        incomplete: result.incomplete
+      });
+    }
 
     return res.end();
   } catch (error) {
