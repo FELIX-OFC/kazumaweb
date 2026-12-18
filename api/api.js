@@ -1,7 +1,7 @@
 const { randomUUID } = require("node:crypto");
 
-const GROQ_API_KEY = "";
-const GEMINI_API_KEY = "";
+const GROQ_API_KEY = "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";
+const GEMINI_API_KEY = "AQ.Ab8RN6IVzTY8mgyZuEaPrCku1F_YT2WZ-VW-WqIbVmlnvJjWBw";
 
 const CHATGPT_BASE = "https://android.chat.openai.com/backend-anon";
 const CHATGPT_USER_AGENT = "ChatGPT/1.2026.181 (Android 16; Neo/1.0; build 2222222)";
