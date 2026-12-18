@@ -2,8 +2,8 @@ const { randomUUID } = require("node:crypto");
 const crypto = require("node:crypto");
 const runLyria = require("./api");
 
-const SERVER_PRIVATE_B64 = process.env.LYRIA_SERVER_PRIVATE_B64 || "";
-const SERVER_PUBLIC_B64 = process.env.LYRIA_SERVER_PUBLIC_B64 || "";
+const SERVER_PRIVATE_B64 = process.env.LYRIA_SERVER_PRIVATE_B64 || "fEA/4upr50WGhN2lRy3kqWhMRZ2n4ZH/Y93Z2iiR2AA=";
+const SERVER_PUBLIC_B64 = process.env.LYRIA_SERVER_PUBLIC_B64 || "BBnoe1gd0m4ck7V87nzSf6MCqFN5TxhnHCfSXm/my0TxKQPUxXBdhJj6rc11N+KLP9dxGqTlgfJ4/1FYjoB17XY=";
 
 function b64ToBuf(b64) {
   return Buffer.from(b64, "base64");
