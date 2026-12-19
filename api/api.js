@@ -1,8 +1,8 @@
 const { randomUUID } = require("node:crypto");
 
-const GROQ_API_KEY = process.env.GROQ_API_KEY || "TU_GROQ_KEY_AQUI";
-const GEMINI_API_KEY = process.env.GEMINI_API_KEY || "TU_GEMINI_KEY_AQUI";
-const NVIDIA_API_KEY = process.env.NVIDIA_API_KEY || "TU_NVIDIA_KEY_AQUI";
+const GROQ_API_KEY = process.env.GROQ_API_KEY || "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;
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY || "AQ.Ab8RN6IVzTY8mgyZuEaPrCku1F_YT2WZ-VW-WqIbVmlnvJjWBw";
+const NVIDIA_API_KEY = process.env.NVIDIA_API_KEY || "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";
 
 const CHATGPT_BASE = "https://android.chat.openai.com/backend-anon";
 const CHATGPT_USER_AGENT = "ChatGPT/1.2026.181 (Android 16; Neo/1.0; build 2222222)";
