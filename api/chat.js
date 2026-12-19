@@ -1,6 +1,6 @@
 const { randomUUID } = require("node:crypto");
 
-const runLyria = require("./api");
+const runLyria = require("../lib/api");
 
 function writeSSE(res, data) {
   if (res.writableEnded || res.destroyed) return false;
